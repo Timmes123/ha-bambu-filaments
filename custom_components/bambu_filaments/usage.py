@@ -39,6 +39,11 @@ STORAGE_VERSION = 1
 SWITCH_TIME_TOLERANCE = timedelta(minutes=2)
 # Long prints run for days; a switch is kept until its job is booked.
 SWITCH_MAX_AGE = timedelta(days=30)
+# The external spool holder is no AMS: jobs carry the flat index 255 (254
+# for the second holder) and the library shows the spool with that slotId
+# and without an amsId.
+EXTERNAL_AMS_ID = 255
+EXTERNAL_SLOTS = (254, 255)
 
 
 def parse_task_time(value: Any) -> datetime | None:
@@ -57,6 +62,9 @@ def slot_from_mapping(item: dict[str, Any]) -> tuple[int, int] | None:
     Verified live: the cloud fills `amsId`/`slotId` with 0 for every entry;
     the real position is the flat `ams` index Studio uses everywhere
     (unit * 4 + tray for regular units, 16-23 for AMS HT units 128+).
+    A print from the external spool holder carries 255 (254 for the
+    second holder of a dual-nozzle printer); it gets the position
+    (EXTERNAL_AMS_ID, 255 / 254).
     """
     ams = item.get("ams")
     if isinstance(ams, bool) or not isinstance(ams, int):
@@ -65,7 +73,14 @@ def slot_from_mapping(item: dict[str, Any]) -> tuple[int, int] | None:
         return ams // 4, ams % 4
     if 16 <= ams < 24:
         return 128 + (ams - 16), 0
+    if ams in EXTERNAL_SLOTS:
+        return EXTERNAL_AMS_ID, ams
     return None
+
+
+def is_external(ams_id: Any) -> bool:
+    """True for the position of an external spool holder."""
+    return str(ams_id) == str(EXTERNAL_AMS_ID)
 
 
 @dataclass(frozen=True)
@@ -210,7 +225,10 @@ def find_mounted_manual_spool(
             continue
         if spool.get("RFID"):
             continue  # RFID spools get their weight from the AMS
-        if str(spool.get("amsId")) != str(ams_id) or str(spool.get("slotId")) != str(slot_id):
+        if str(spool.get("slotId")) != str(slot_id):
+            continue
+        # The library has no amsId for a spool on the external holder.
+        if not is_external(ams_id) and str(spool.get("amsId")) != str(ams_id):
             continue
         return spool
     return None

@@ -37,6 +37,7 @@ from .usage import (
     PendingRunout,
     UsageDeductor,
     find_mounted_manual_spool,
+    is_external,
     slot_from_mapping,
     split_usage,
     switches_for_task,
@@ -838,6 +839,8 @@ class BambuFilamentsCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]
         self, data: dict[int, dict[str, Any]], dev_id: Any, pos: tuple[int, int]
     ) -> bool:
         """An RFID spool sits in that slot - the AMS tracks its weight itself."""
+        if is_external(pos[0]):
+            return False  # the external holder has no RFID reader
         for spool in data.values():
             if (
                 spool.get("RFID")
@@ -1101,8 +1104,10 @@ class BambuFilamentsCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]
 
 
 def _pos_label(pos: tuple[int, int]) -> str:
-    """'AMS 1 slot 2' / 'AMS HT 1' from a cloud (amsId, slotId) position."""
+    """'AMS 1 slot 2' / 'AMS HT 1' / 'external spool' from a cloud (amsId, slotId) position."""
     ams, slot = pos
+    if is_external(ams):
+        return "external spool" if slot == 255 else "external spool 2"
     if ams >= 128:
         return f"AMS HT {ams - 127}"
     return f"AMS {ams + 1} slot {slot + 1}"
