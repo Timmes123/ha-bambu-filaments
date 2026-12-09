@@ -177,6 +177,7 @@ Everything is configurable in the visual editor.
 | `group_by` | `line` | `line` (brand + product), `product` (product across brands), `material`, `none` |
 | `sort` | `name` | `name`, `remaining_asc`, `remaining_desc`, `color_code` (Bambu color code = palette order; spools without a code follow by name) |
 | `combine` | `false` | Merge identical spools into one ×n row with summed remaining; click to expand |
+| `stack_dialog` | `false` | With `combine`: tapping a ×n entry opens a dialog listing its spools (type, location, remaining; tap one for its details) instead of expanding it in place - keeps the tile grid from shifting |
 | `max_remaining_g` | – | Only entries with at most this many grams left |
 | `max_remaining_pct` | – | Only entries at or below this remaining % |
 | `min_remaining_pct` | – | Only entries at or above this remaining %, e.g. `100` for full spools |
