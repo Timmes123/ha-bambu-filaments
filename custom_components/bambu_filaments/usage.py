@@ -46,6 +46,11 @@ _FLAT_BLOCKS = (
     (28, 9, BUILTIN_AMS_ID["AMS 3H"]),
     (37, 7, BUILTIN_AMS_ID["AMS 3P"]),
 )
+# The external spool holder is no AMS: jobs carry the flat index 255 (254
+# for the second holder) and the library shows the spool with that slotId
+# and without an amsId.
+EXTERNAL_AMS_ID = 255
+EXTERNAL_SLOTS = (254, 255)
 
 
 def parse_task_time(value: Any) -> datetime | None:
@@ -65,6 +70,9 @@ def slot_from_mapping(item: dict[str, Any]) -> tuple[int, int] | None:
     the real position is the flat `ams` index Studio uses everywhere
     (DevAms::GetTrayId): unit * 4 + tray for regular units, 16-23 for AMS HT
     units 128+, then one block per special unit - see _FLAT_BLOCKS.
+    A print from the external spool holder carries 255 (254 for the
+    second holder of a dual-nozzle printer); it gets the position
+    (EXTERNAL_AMS_ID, 255 / 254).
     """
     ams = item.get("ams")
     if isinstance(ams, bool) or not isinstance(ams, int):
@@ -76,7 +84,14 @@ def slot_from_mapping(item: dict[str, Any]) -> tuple[int, int] | None:
     for first, count, ams_id in _FLAT_BLOCKS:
         if first <= ams < first + count:
             return ams_id, ams - first
+    if ams in EXTERNAL_SLOTS:
+        return EXTERNAL_AMS_ID, ams
     return None
+
+
+def is_external(ams_id: Any) -> bool:
+    """True for the position of an external spool holder."""
+    return str(ams_id) == str(EXTERNAL_AMS_ID)
 
 
 @dataclass(frozen=True)
@@ -221,7 +236,10 @@ def find_mounted_manual_spool(
             continue
         if spool.get("RFID"):
             continue  # RFID spools get their weight from the AMS
-        if str(spool.get("amsId")) != str(ams_id) or str(spool.get("slotId")) != str(slot_id):
+        if str(spool.get("slotId")) != str(slot_id):
+            continue
+        # The library has no amsId for a spool on the external holder.
+        if not is_external(ams_id) and str(spool.get("amsId")) != str(ams_id):
             continue
         return spool
     return None
