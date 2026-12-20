@@ -6,7 +6,7 @@
 // Must match "version" in manifest.json (enforced by CI). The backend sends
 // its version in the spools sensor attributes; a mismatch means this browser
 // tab still runs a cached copy of the card from before an update.
-const CARD_VERSION = "2.5.0";
+const CARD_VERSION = "2.6.0";
 
 // HA's frontend service worker matches its cache entries without the query
 // string, so the ?v=<version> bump on the Lovelace resource does not defeat it
@@ -65,6 +65,12 @@ const STR = {
     d_loading: "Loading catalog…",
     d_color: "Color",
     d_total: "Spool size (g)",
+    d_price: (cur) => `Price, full spool (${cur})`,
+    d_price_all: (n) => `Same price for all ${n} spools of this product (same size)`,
+    d_image: "Own image (address or /local/…)",
+    d_image_hint: "Shown on cards with photos turned on. Stays in Home Assistant.",
+    d_image_all: (n) => `Same image for all ${n} spools of this color`,
+    d_image_bad: "The image needs an http(s) address or a path like /local/spool.png.",
     d_remaining: "Remaining (g)",
     d_count: "Count",
     d_code: "Bambu color code (on the box, e.g. 13504)",
@@ -110,6 +116,8 @@ const STR = {
     x_storage: "In storage",
     x_location: "Location",
     x_profile: "Slicer profile",
+    x_price: "Price",
+    x_value: "Remaining value",
     x_type: "Type",
     x_note: "Note",
     x_shop: "Shop",
@@ -127,7 +135,7 @@ const STR = {
     e_show_add: "Show add-spool button",
     e_compact: "Compact rows",
     e_layout: "Layout", l_list: "List", l_tiles: "Tiles",
-    e_show_images: "Shop photos instead of color swatches (Bambu colors, needs the shop sync)",
+    e_show_images: "Photos instead of color swatches (own images; Bambu shop photos need the shop sync)",
     e_low: "Red below (%)",
     e_warn: "Orange below (%)",
     e_max_height: "Max. height (px, empty = unlimited)",
@@ -180,6 +188,12 @@ const STR = {
     d_loading: "Katalog wird geladen…",
     d_color: "Farbe",
     d_total: "Spulengröße (g)",
+    d_price: (cur) => `Preis, volle Spule (${cur})`,
+    d_price_all: (n) => `Gleicher Preis für alle ${n} Spulen dieser Sorte (gleiche Größe)`,
+    d_image: "Eigenes Bild (Adresse oder /local/…)",
+    d_image_hint: "Erscheint auf Karten mit eingeschalteten Fotos. Bleibt in Home Assistant.",
+    d_image_all: (n) => `Gleiches Bild für alle ${n} Spulen dieser Farbe`,
+    d_image_bad: "Das Bild braucht eine http(s)-Adresse oder einen Pfad wie /local/spule.png.",
     d_remaining: "Restgewicht (g)",
     d_count: "Anzahl",
     d_code: "Bambu-Farbcode (auf der Packung, z. B. 13504)",
@@ -224,6 +238,8 @@ const STR = {
     x_storage: "Im Lager",
     x_location: "Ort",
     x_profile: "Slicer-Profil",
+    x_price: "Preis",
+    x_value: "Restwert",
     x_type: "Typ",
     x_note: "Notiz",
     x_shop: "Shop",
@@ -241,7 +257,7 @@ const STR = {
     e_show_add: "Neue-Spule-Button anzeigen",
     e_compact: "Kompakte Zeilen",
     e_layout: "Ansicht", l_list: "Liste", l_tiles: "Kacheln",
-    e_show_images: "Shop-Fotos statt Farbfeld (Bambu-Farben, braucht den Shop-Abgleich)",
+    e_show_images: "Fotos statt Farbfeld (eigene Bilder; Bambu-Shop-Fotos brauchen den Shop-Abgleich)",
     e_low: "Rot unter (%)",
     e_warn: "Orange unter (%)",
     e_max_height: "Max. Höhe (px, leer = unbegrenzt)",
@@ -342,6 +358,32 @@ const SAFE_URL_RE = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~\/%+,-]*(\?[A-Za-z0
 // Shop links and swatch images come from scraped pages: plain https only.
 function safeUrl(u) {
   return typeof u === "string" && SAFE_URL_RE.test(u);
+}
+
+// Own image of a third-party spool: an http(s) address or a path on this Home Assistant.
+// Same rule as the backend (extras.py).
+const OWN_IMAGE_RE = /^(?:https?:\/\/[^\s"'<>\\]+|\/[^\/\s"'<>\\][^\s"'<>\\]*)$/;
+const isBambu = (vendor) => (vendor || "").trim().toLowerCase() === "bambu lab";
+function ownImage(s) {
+  if (isBambu(s.vendor)) return null;
+  const url = s.image || (s._spools || []).find((x) => x.image)?.image;
+  return typeof url === "string" && OWN_IMAGE_RE.test(url) ? url : null;
+}
+
+// Spools of the same product line and size (price) / of the same color (image).
+const sameLine = (a, b) => a.vendor === b.vendor && (a.name || a.material) === (b.name || b.material)
+  && a.total_g === b.total_g;
+const colorKey = (s) => (s.colors && s.colors.length ? s.colors : [s.color]).map(normHex).sort().join("|");
+const sameColor = (a, b) => a.vendor === b.vendor && (a.name || a.material) === (b.name || b.material)
+  && (a.display_name || "") === (b.display_name || "") && colorKey(a) === colorKey(b);
+
+function fmtMoney(v, hass) {
+  const currency = hass?.config?.currency || "EUR";
+  try {
+    return new Intl.NumberFormat(hass?.locale?.language || "en", { style: "currency", currency }).format(v);
+  } catch (e) {
+    return `${v.toFixed(2)} ${currency}`;
+  }
 }
 
 function fmtG(g) {
@@ -727,10 +769,14 @@ class BambuFilamentsCard extends HTMLElement {
     });
   }
 
-  // Product photo of a spool's color (Bambu Lab spools with a known color
-  // code, card option show_images, shop sync on) - null otherwise.
+  // Photo of a spool with the card option show_images: its own image, else
+  // the shop's product photo of its color (Bambu Lab spools with a known
+  // color code, shop sync on) - null otherwise.
   _photoFor(s) {
-    if (!this._config.show_images || s.vendor !== "Bambu Lab" || !s.bambu_color_code) return null;
+    if (!this._config.show_images) return null;
+    const own = ownImage(s);
+    if (own) return own;
+    if (s.vendor !== "Bambu Lab" || !s.bambu_color_code) return null;
     const url = this._shop?.images?.[String(s.bambu_color_code)];
     return safeUrl(url) ? url : null;
   }
@@ -741,7 +787,7 @@ class BambuFilamentsCard extends HTMLElement {
     const fill = swatchStyle(s);
     const photo = this._photoFor(s);
     return photo
-      ? `<span class="${cls} ph" data-fill="${fill}"><img src="${esc(photo)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`
+      ? `<span class="${cls} ph" data-fill="${fill}"><img ${ownImage(s) ? 'class="own" ' : ""}src="${esc(photo)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`
       : `<span class="${cls}" style="${fill}"></span>`;
   }
 
@@ -1330,6 +1376,9 @@ class BambuFilamentsCard extends HTMLElement {
     const type = spool.create_type === "ams" ? t.type_ams : spool.create_type === "manual" ? t.type_manual : spool.create_type;
     const rows = [
       [t.x_location, spool.in_printer ? locationLabel(spool, t.loc_ext) : t.x_storage],
+      [t.x_price, spool.price ? fmtMoney(spool.price, this._hass) : ""],
+      [t.x_value, spool.price && spool.total_g
+        ? fmtMoney(spool.price * Math.max(0, Math.min(1, (spool.remaining_g ?? 0) / spool.total_g)), this._hass) : ""],
       [t.x_profile, spool.filament_id],
       [t.x_type, type],
       [t.x_note, spool.note],
@@ -1441,6 +1490,15 @@ class BambuFilamentsCard extends HTMLElement {
       ? `<option value="keep">${esc(t.d_profile_current)} (${esc(currentId)})</option>`
       : "";
 
+    // Price and image are set per spool; a box next to each field applies
+    // them to the other spools of the product / color as well.
+    const others = isEdit
+      ? (this._lastState?.attributes?.spools || []).filter((s) => s.spool_id !== spool.spool_id) : [];
+    const lineMates = others.filter((s) => sameLine(s, spool));
+    const colorMates = others.filter((s) => sameColor(s, spool));
+    const allBox = (id, mates, label) => (mates.length
+      ? `<label class="chk"><input id="${id}" type="checkbox"/><span>${esc(label(mates.length + 1))}</span></label>` : "");
+
     // The dialog lives on document.body: HA's dashboard containers use CSS
     // transforms, which turn position:fixed inside a card into card-relative
     // positioning. On body it is always centered in the viewport.
@@ -1467,13 +1525,16 @@ class BambuFilamentsCard extends HTMLElement {
           border-radius:8px; background:var(--secondary-background-color, #2b313c);
           color:var(--primary-text-color, #e3e5ea); font-size:1rem; }
         select { box-sizing:border-box; width:100%; }
-        #row-custom { display:flex; flex-direction:column; gap:10px; }
+        #row-custom, #row-image { display:flex; flex-direction:column; gap:10px; }
         [hidden] { display:none !important; }
         input[type=color] { width:100%; height:38px; padding:2px; border-radius:8px;
           border:1px solid var(--divider-color, rgba(255,255,255,.12));
           background:var(--secondary-background-color, #2b313c); }
         .cols2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
         .derr { color:var(--error-color, #e74c3c); font-size:0.85em; }
+        .chk { flex-direction:row; align-items:center; gap:7px; cursor:pointer; }
+        .chk input { width:auto; margin:0; flex:none; }
+        .dhint { font-size:0.78em; color:var(--secondary-text-color, #9aa1ad); }
         .codehint { font-size:0.85em; color:var(--primary-text-color, #e3e5ea);
                     display:flex; align-items:center; gap:6px; min-height:1.2em; }
         .codehint.bad { color:var(--error-color, #e74c3c); }
@@ -1489,7 +1550,6 @@ class BambuFilamentsCard extends HTMLElement {
         .dlg-del { background:var(--error-color, #e74c3c); color:#fff; margin-right:auto; }
         .dup { border-top:1px solid var(--divider-color, rgba(255,255,255,.12));
                padding-top:10px; display:flex; flex-direction:column; gap:6px; }
-        .dup .dhint { font-size:0.78em; color:var(--secondary-text-color, #9aa1ad); }
         .dup .duprow { display:flex; gap:8px; align-items:center; }
         .dup input[type=number] { width:80px; }
         .dlg-dup { padding:8px 14px; border-radius:8px; border:none; cursor:pointer;
@@ -1543,6 +1603,13 @@ class BambuFilamentsCard extends HTMLElement {
             <label>${t.d_note}<input id="f-note" type="text" value=""/></label>
             <label>${t.d_count}<input id="f-count" type="number" min="1" max="50" value="1"/></label>
           </div>`}
+          <label>${esc(t.d_price(this._hass?.config?.currency || "EUR"))}<input id="f-price" type="number" min="0" max="100000" step="0.01" inputmode="decimal" value="${isEdit ? (spool.price ?? "") : ""}"/></label>
+          ${allBox("f-price-all", lineMates, t.d_price_all)}
+          <div id="row-image">
+          <label>${esc(t.d_image)}<input id="f-image" type="text" maxlength="500" autocomplete="off" placeholder="/local/filament/petg.png" value="${isEdit ? esc(spool.image || "") : ""}"/></label>
+          ${allBox("f-image-all", colorMates, t.d_image_all)}
+          <div class="dhint">${esc(t.d_image_hint)}</div>
+          </div>
           ${isEdit ? `
           <div class="dup">
             <div class="dtitle" style="font-size:0.95em">${t.d_dup_title}</div>
@@ -1572,6 +1639,17 @@ class BambuFilamentsCard extends HTMLElement {
       root.querySelector("#f-cprofile").value =
         oidx >= 0 ? `p:${oidx}` : pidx >= 0 ? String(pidx) : keepCurrent ? "keep" : "";
     }
+
+    // Own images are for third-party spools; Bambu colors have shop photos.
+    const dialogVendor = () => {
+      const v = root.querySelector("#f-vendor").value;
+      return v === "__custom__" ? root.querySelector("#f-cvendor").value : v;
+    };
+    const syncImageRow = () => { root.querySelector("#row-image").hidden = isBambu(dialogVendor()); };
+    for (const id of ["f-vendor", "f-cvendor"]) {
+      for (const ev of ["input", "change"]) root.querySelector(`#${id}`)?.addEventListener(ev, syncImageRow);
+    }
+    syncImageRow();
 
     const close = () => {
       host.remove();
@@ -1606,6 +1684,8 @@ class BambuFilamentsCard extends HTMLElement {
             filament_id: spool.filament_id || "",
             color: normHex(spool.color).slice(0, 7) || "#000000",
             total_g: spool.total_g || 1000,
+            ...(spool.price ? { price: spool.price } : {}),
+            ...(spool.image ? { image: spool.image } : {}),
             count: n,
           });
           close();
@@ -1746,6 +1826,14 @@ class BambuFilamentsCard extends HTMLElement {
         }
       }
       if (val("f-display")) data.display_name = val("f-display");
+      const price = Math.max(0, Number(val("f-price")) || 0);
+      const withImage = !isBambu(dialogVendor());
+      const image = withImage ? val("f-image").replace(/ /g, "%20") : "";
+      if (image && !OWN_IMAGE_RE.test(image)) {
+        err.hidden = false;
+        err.textContent = t.d_image_bad;
+        return;
+      }
       const btn = root.querySelector(".dlg-save");
       btn.disabled = true;
       btn.textContent = t.d_saving;
@@ -1754,6 +1842,8 @@ class BambuFilamentsCard extends HTMLElement {
           if (val("f-note")) data.note = val("f-note");
           const n = Math.min(50, Math.max(1, Math.round(Number(val("f-count"))) || 1));
           if (n > 1) data.count = n;
+          if (price) data.price = price;
+          if (image) data.image = image;
           await this._hass.callService("bambu_filaments", "create_spool", data);
         } else {
           // Send only the fields that actually changed (minimal PUT, like
@@ -1774,8 +1864,22 @@ class BambuFilamentsCard extends HTMLElement {
           if (data.remaining_g !== (spool.remaining_g ?? null)) upd.remaining_g = data.remaining_g;
           const note = val("f-note");
           if (!same(note, spool.note)) upd.note = note;
+          if (price !== (spool.price || 0)) upd.price = price;
+          if (withImage && image !== (spool.image || "")) upd.image = image;
           if (Object.keys(upd).length > 1) {
             await this._hass.callService("bambu_filaments", "update_spool", upd);
+          }
+          const mates = new Map();
+          const apply = (box, list, key, value) => {
+            if (!root.querySelector(box)?.checked) return;
+            for (const s of list) {
+              if ((s[key] || "") !== (value || "")) mates.set(s.spool_id, { ...mates.get(s.spool_id), [key]: value });
+            }
+          };
+          apply("#f-price-all", lineMates, "price", price);
+          if (withImage) apply("#f-image-all", colorMates, "image", image);
+          for (const [id, fields] of mates) {
+            await this._hass.callService("bambu_filaments", "update_spool", { spool_id: id, ...fields });
           }
         }
         close();
@@ -1947,6 +2051,7 @@ class BambuFilamentsCard extends HTMLElement {
       .ph img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
       .row.withph .swatch { width:46px; height:46px; }
       .row .ph img { transform:scale(1.35); }
+      .row .ph img.own { transform:none; }
       .row.withph.child .swatch { width:34px; height:34px; }
       .row.withph.compact .swatch { width:30px; height:30px; }
       .tgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(118px, 1fr)); gap:8px;

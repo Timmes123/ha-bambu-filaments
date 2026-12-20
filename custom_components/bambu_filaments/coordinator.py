@@ -43,6 +43,7 @@ from .usage import (
     switches_for_task,
 )
 from .colors import BambuColorDB
+from .extras import SpoolExtras
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -164,6 +165,8 @@ class BambuFilamentsCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]
         # library showed there at that moment.
         self._manual_runouts: dict[str, tuple[TraySlot, int]] = {}
         self.usage = UsageDeductor(hass, entry.entry_id)
+        # Price and own image per spool - local data, the cloud has no field.
+        self.extras = SpoolExtras(hass, entry.entry_id)
         self._unsub_listener = None
         self._listener_ids: set[str] = set()
         self._watched: dict[str, tuple[str, str]] = {}
@@ -1004,6 +1007,7 @@ class BambuFilamentsCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]
                 )
                 continue
             data.pop(twin["id"], None)
+            await self.extras.async_replace(twin["id"], ams_spool["id"])
             _LOGGER.info(
                 "Auto-dedup: new AMS spool %s (%s %s %s) adopted manual spool %s - "
                 "deleted the manual duplicate",

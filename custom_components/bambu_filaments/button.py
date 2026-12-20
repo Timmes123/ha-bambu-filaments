@@ -76,6 +76,7 @@ class SpoolDeleteButton(CoordinatorEntity[BambuFilamentsCoordinator], ButtonEnti
             ) from err
         except BambuCloudError as err:
             raise HomeAssistantError(f"Deleting the spool failed: {err}") from err
+        await self.coordinator.extras.async_forget(self._spool_id)
         await self.coordinator.async_request_refresh()
 
 

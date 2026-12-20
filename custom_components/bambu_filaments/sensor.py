@@ -2,7 +2,8 @@
 
 Model: one hub device per account ("Bambu Filament Library") carrying the
 aggregate sensors, plus one device per spool (via_device_id -> hub) carrying a
-remaining-% and a remaining-weight sensor.
+remaining-% and a remaining-weight sensor (and a remaining value once it has a
+price).
 """
 
 from __future__ import annotations
@@ -16,14 +17,14 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfMass
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import BambuFilamentsConfigEntry
 from .colors import normalize_hex
-from .const import DOMAIN
+from .const import DEFAULT_SPOOL_ENTITIES, DOMAIN, OPT_SPOOL_ENTITIES
 from .coordinator import BambuFilamentsCoordinator, spool_remaining_pct
 from .entity import (
     async_setup_spool_platform,
@@ -89,6 +90,12 @@ def spool_attributes(
         "ams_id": spool.get("amsId"),
         "ams_type": spool.get("amsType"),
         "slot_id": spool.get("slotId"),
+        # The AMS tray uuid from the spool's tags (ha-bambulab: tray_uuid).
+        "rfid": spool.get("RFID") or None,
+        # Local data, not in the cloud: price of the full spool, own
+        # image of a third-party spool.
+        "price": coordinator.extras.price(spool.get("id")),
+        "image": coordinator.extras.image(spool),
     }
 
 
@@ -117,6 +124,49 @@ async def async_setup_entry(
             SpoolWeightSensor(coord, ent, sid),
         ],
     )
+    _async_setup_value_sensors(hass, entry, async_add_entities)
+
+
+@callback
+def _async_setup_value_sensors(
+    hass: HomeAssistant,
+    entry: BambuFilamentsConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Remaining-value sensors, only for spools that have a price.
+
+    The hub total exists as soon as one spool has a price. Prices come and go
+    at runtime, so the set is compared on every update.
+    """
+    coordinator = entry.runtime_data
+    per_spool = entry.options.get(OPT_SPOOL_ENTITIES, DEFAULT_SPOOL_ENTITIES)
+    total_uid = f"{entry.entry_id}-total-value"
+    added: set[int] = set()
+    has_total = False
+
+    @callback
+    def _sync() -> None:
+        nonlocal has_total
+        priced = {
+            sid for sid in coordinator.data or {} if coordinator.extras.price(sid) is not None
+        }
+        entities: list[SensorEntity] = []
+        if priced and not has_total:
+            entities.append(TotalValueSensor(coordinator, entry, total_uid))
+        elif not priced:
+            remove_stale_hub_entity(hass, "sensor", total_uid)
+        has_total = bool(priced)
+        if per_spool:
+            entities.extend(SpoolValueSensor(coordinator, entry, sid) for sid in priced - added)
+            for sid in added - priced:
+                remove_stale_hub_entity(hass, "sensor", f"{entry.entry_id}-spool-{sid}-value")
+            added.clear()
+            added.update(priced)
+        if entities:
+            async_add_entities(entities)
+
+    _sync()
+    entry.async_on_unload(coordinator.async_add_listener(_sync))
 
 
 class BambuFilamentsEntity(CoordinatorEntity[BambuFilamentsCoordinator]):
@@ -195,6 +245,37 @@ class TotalRemainingSensor(BambuFilamentsEntity, SensorEntity):
         return sum(s.get("netWeight") or 0 for s in self._spools())
 
 
+class TotalValueSensor(BambuFilamentsEntity, SensorEntity):
+    """What the remaining filament of all spools with a price is worth."""
+
+    _attr_translation_key = "total_value"
+    _attr_icon = "mdi:cash-multiple"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator, entry, unique_id: str) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = unique_id
+        self._attr_native_unit_of_measurement = coordinator.hass.config.currency
+
+    def _values(self) -> list[float]:
+        values = (self.coordinator.extras.value(s) for s in self._spools())
+        return [v for v in values if v is not None]
+
+    @property
+    def native_value(self) -> float:
+        return round(sum(self._values()), 2)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        priced = len(self._values())
+        return {
+            "spools_with_price": priced,
+            "spools_without_price": len(self._spools()) - priced,
+        }
+
+
 class ShareLinkSensor(BambuFilamentsEntity, SensorEntity):
     """The secret link of the public share page (state = full URL)."""
 
@@ -261,7 +342,9 @@ class SpoolRemainingSensor(SpoolEntityBase):
     @property
     def entity_picture(self) -> str | None:
         if spool := self._spool:
-            return _swatch_picture(_spool_colors(spool))
+            return self.coordinator.extras.image(spool) or _swatch_picture(
+                _spool_colors(spool)
+            )
         return None
 
     @property
@@ -294,3 +377,39 @@ class SpoolWeightSensor(SpoolEntityBase):
         if spool := self._spool:
             return spool.get("netWeight") or 0
         return None
+
+
+class SpoolValueSensor(SpoolEntityBase):
+    """What the filament left on one spool is worth (price x remaining share).
+
+    State class total: its long-term statistics show how much value a period
+    used up, i.e. the filament cost.
+    """
+
+    _attr_translation_key = "spool_value"
+    _attr_icon = "mdi:cash"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator, entry, spool_id: int) -> None:
+        super().__init__(coordinator, entry, spool_id)
+        self._attr_unique_id = f"{entry.entry_id}-spool-{spool_id}-value"
+        self._attr_native_unit_of_measurement = coordinator.hass.config.currency
+
+    @property
+    def native_value(self) -> float | None:
+        if spool := self._spool:
+            return self.coordinator.extras.value(spool)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        price = self.coordinator.extras.price(self._spool_id)
+        value = self.native_value
+        return {
+            "price": price,
+            "used_value": round(price - value, 2)
+            if price is not None and value is not None
+            else None,
+        }

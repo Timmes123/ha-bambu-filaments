@@ -147,6 +147,12 @@
       },
       "share_link": {
         "name": "Share link"
+      },
+      "spool_value": {
+        "name": "Remaining value"
+      },
+      "total_value": {
+        "name": "Total remaining value"
       }
     },
     "button": {
@@ -252,6 +258,14 @@
         "count": {
           "name": "Count",
           "description": "How many identical spools to create (1-50), e.g. for sealed stock. All fields apply to every spool."
+        },
+        "price": {
+          "name": "Price",
+          "description": "Price of the full spool in Home Assistant's currency; 0 clears it. Stored in Home Assistant only."
+        },
+        "image": {
+          "name": "Image",
+          "description": "Own image of a third-party spool: an http(s) address or a path like /local/filament/black-petg.png; empty clears it. Stored in Home Assistant only."
         }
       }
     },
@@ -298,6 +312,14 @@
         "display_name": {
           "name": "Custom name",
           "description": "User-facing spool name (empty clears it)."
+        },
+        "price": {
+          "name": "Price",
+          "description": "Price of the full spool in Home Assistant's currency; 0 clears it. Stored in Home Assistant only."
+        },
+        "image": {
+          "name": "Image",
+          "description": "Own image of a third-party spool: an http(s) address or a path like /local/filament/black-petg.png; empty clears it. Stored in Home Assistant only."
         }
       }
     },

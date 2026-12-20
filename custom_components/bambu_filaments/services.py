@@ -18,6 +18,7 @@ from .api import AuthExpired, BambuCloudError
 from .colors import compact_hex
 from .const import DOMAIN, SERVICE_REFRESH
 from .coordinator import BambuFilamentsCoordinator
+from .extras import MAX_PRICE, is_bambu, valid_image
 
 SERVICE_SET_REMAINING = "set_remaining"
 SERVICE_SET_NOTE = "set_note"
@@ -38,6 +39,9 @@ _LOGGER = logging.getLogger(__name__)
 COLOR_SCHEMA = vol.All(
     cv.string, vol.Match(r"^#?[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
 )
+
+# Price of a full spool in Home Assistant's currency; 0 clears it.
+PRICE_SCHEMA = vol.All(vol.Coerce(float), vol.Range(min=0, max=MAX_PRICE), lambda v: round(v, 2))
 
 SET_REMAINING_SCHEMA = vol.Schema(
     {
@@ -77,6 +81,9 @@ CREATE_SPOOL_SCHEMA = vol.Schema(
         vol.Optional("filament_id"): cv.string,
         vol.Optional("display_name"): cv.string,
         vol.Optional("note"): cv.string,
+        # Local data (not in the cloud): price of the full spool, own image.
+        vol.Optional("price"): PRICE_SCHEMA,
+        vol.Optional("image"): valid_image,
         # Studio/Handy let you add N spools of one type in a single step
         # ("stock"); the cloud has no batch create, so this loops the POST.
         vol.Optional("count", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=50)),
@@ -97,6 +104,9 @@ UPDATE_SPOOL_SCHEMA = vol.Schema(
         vol.Optional("note"): cv.string,
         vol.Optional("filament_id"): cv.string,
         vol.Optional("display_name"): cv.string,
+        # Local data (not in the cloud): price of the full spool, own image.
+        vol.Optional("price"): PRICE_SCHEMA,
+        vol.Optional("image"): valid_image,
     }
 )
 # service field -> cloud PUT field (verified live: all editable via minimal PUT)
@@ -110,6 +120,15 @@ UPDATE_FIELD_MAP = {
     "filament_id": "filamentId",
     "display_name": "displayName",
 }
+
+
+def _local_fields(call: ServiceCall, vendor: Any) -> dict[str, Any]:
+    """The fields kept in Home Assistant instead of the cloud."""
+    if call.data.get("image") and is_bambu(vendor):
+        raise HomeAssistantError(
+            "image is for third-party spools only - Bambu Lab colors use the shop photos"
+        )
+    return {key: call.data[key] for key in ("price", "image") if key in call.data}
 
 
 def _coordinators(hass: HomeAssistant) -> Iterable[BambuFilamentsCoordinator]:
@@ -242,6 +261,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(
                 "create_spool needs material, name and color - or a Bambu color_code"
             )
+        local = _local_fields(call, data["vendor"])
         # The create endpoint takes #RRGGBB like Studio; a transparent color
         # keeps its alpha (#00000000 = Natural support, verified 2026-11-24 -
         # without it the spool becomes Black);
@@ -312,7 +332,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                 f"{err} (created {created_n} of {count} spools before the error)"
             ) from err
         note = call.data.get("note")
-        if note or extra_colors:
+        if note or extra_colors or any(local.values()):
             # The create endpoint 400s on a note or colors field, so the note
             # (and the full color list of a multi-color spool) is written with
             # a follow-up PUT onto the just-created spool(s): re-fetch and
@@ -333,9 +353,13 @@ def async_register_services(hass: HomeAssistant) -> None:
                 )[:created_n]
                 if not created:
                     _LOGGER.warning(
-                        "Spool was created but not found on re-fetch; note/colors not set"
+                        "Spool was created but not found on re-fetch; "
+                        "note/colors/price/image not set"
                     )
-                for target in created:
+                if any(local.values()):
+                    for target in created:
+                        await coordinator.extras.async_set(target["id"], local)
+                for target in created if note or extra_colors else ():
                     update: dict[str, Any] = {
                         "id": target["id"],
                         "filamentName": target.get("filamentName") or "",
@@ -349,7 +373,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                     )
             except BambuCloudError as err:
                 _LOGGER.warning(
-                    "Spool was created but setting its note/colors failed: %s", err
+                    "Spool was created but setting its details failed: %s", err
                 )
         await coordinator.async_request_refresh()
 
@@ -367,9 +391,16 @@ def async_register_services(hass: HomeAssistant) -> None:
             # `colors` (unlike create, which 400s on it).
             fields["color"] = color
             fields["colors"] = [color]
-        if not fields:
+        spool_id = call.data["spool_id"]
+        coordinator, spool = _find_spool(hass, spool_id)
+        local = _local_fields(call, call.data.get("vendor") or spool.get("filamentVendor"))
+        if not fields and not local:
             raise HomeAssistantError("update_spool needs at least one field to change")
-        await _update_fields(hass, call.data["spool_id"], fields)
+        if fields:
+            await _update_fields(hass, spool_id, fields)
+        if local:
+            await coordinator.extras.async_set(spool_id, local)
+            coordinator.async_update_listeners()
 
     async def handle_delete_spool(call: ServiceCall) -> None:
         coordinator, _spool = _find_spool(hass, call.data["spool_id"])
@@ -380,6 +411,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             [call.data["spool_id"]],
             action="Deleting the spool failed",
         )
+        await coordinator.extras.async_forget(call.data["spool_id"])
         await coordinator.async_request_refresh()
 
     async def handle_get_catalog(call: ServiceCall) -> dict[str, Any]:

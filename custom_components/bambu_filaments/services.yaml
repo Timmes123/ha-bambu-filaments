@@ -125,6 +125,20 @@ create_spool:
           max: 50
           step: 1
           mode: box
+    price:
+      required: false
+      example: 24.99
+      selector:
+        number:
+          min: 0
+          max: 100000
+          step: 0.01
+          mode: box
+    image:
+      required: false
+      example: "/local/filament/black-petg.png"
+      selector:
+        text:
 
 update_spool:
   fields:
@@ -187,6 +201,20 @@ update_spool:
     display_name:
       required: false
       example: "Burnt Titanium"
+      selector:
+        text:
+    price:
+      required: false
+      example: 24.99
+      selector:
+        number:
+          min: 0
+          max: 100000
+          step: 0.01
+          mode: box
+    image:
+      required: false
+      example: "/local/filament/black-petg.png"
       selector:
         text:
 

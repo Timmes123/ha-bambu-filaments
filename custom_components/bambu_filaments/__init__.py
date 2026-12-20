@@ -59,6 +59,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BambuFilamentsConfigEntr
     colordb = BambuColorDB(hass)
     await colordb.async_load()
     coordinator = BambuFilamentsCoordinator(hass, entry, client, colordb)
+    await coordinator.extras.async_load()
     await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = coordinator

@@ -147,6 +147,12 @@
       },
       "share_link": {
         "name": "Freigabe-Link"
+      },
+      "spool_value": {
+        "name": "Restwert"
+      },
+      "total_value": {
+        "name": "Restwert gesamt"
       }
     },
     "button": {
@@ -252,6 +258,14 @@
         "count": {
           "name": "Anzahl",
           "description": "Wie viele identische Spulen angelegt werden (1-50), z. B. für ungeöffneten Vorrat. Alle Felder gelten für jede Spule."
+        },
+        "price": {
+          "name": "Preis",
+          "description": "Preis der vollen Spule in der Währung von Home Assistant; 0 löscht ihn. Wird nur in Home Assistant gespeichert."
+        },
+        "image": {
+          "name": "Bild",
+          "description": "Eigenes Bild einer Fremdspule: eine http(s)-Adresse oder ein Pfad wie /local/filament/schwarz-petg.png; leer löscht es. Wird nur in Home Assistant gespeichert."
         }
       }
     },
@@ -298,6 +312,14 @@
         "display_name": {
           "name": "Eigener Name",
           "description": "Anzeigename der Spule (leer löscht ihn)."
+        },
+        "price": {
+          "name": "Preis",
+          "description": "Preis der vollen Spule in der Währung von Home Assistant; 0 löscht ihn. Wird nur in Home Assistant gespeichert."
+        },
+        "image": {
+          "name": "Bild",
+          "description": "Eigenes Bild einer Fremdspule: eine http(s)-Adresse oder ein Pfad wie /local/filament/schwarz-petg.png; leer löscht es. Wird nur in Home Assistant gespeichert."
         }
       }
     },

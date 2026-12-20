@@ -64,6 +64,7 @@ All of it is off by default and toggled on the **Features** step after login or 
 |---|---|---|
 | `sensor.…_spools` | Number of spools | Attributes: full spool list, remaining grams per material |
 | `sensor.…_total_remaining_filament` | Total remaining grams | |
+| `sensor.…_total_remaining_value` | Value of the remaining filament | Only when at least one spool has a price |
 | `sensor.…_share_link` | Link of the share page | Only with the share page enabled |
 | `button.…_renew_share_link` | Button | New secret link; every link handed out so far stops working |
 
@@ -71,8 +72,9 @@ All of it is off by default and toggled on the **Features** step after login or 
 
 | Entity | State/Action | Notes |
 |---|---|---|
-| Remaining | Remaining % | Color-swatch picture; attributes: grams, material, color hex + official name/code, vendor, note, mount location |
+| Remaining | Remaining % | Color-swatch picture; attributes: grams, material, color hex + official name/code, vendor, note, mount location, RFID (`rfid` = the tray UUID on the tag), price, image |
 | Remaining weight | Remaining grams | |
+| Remaining value | Price × remaining share | Only for spools with a price; attribute `used_value` = cost of what is used up |
 | Delete from Bambu Cloud | Button | Deletes the spool in the cloud |
 
 ## Options
@@ -87,14 +89,21 @@ Shown on the **Features** step during setup and behind *Configure*: polling inte
 | `bambu_filaments.set_remaining` | `spool_id`, `remaining_g` | Set remaining grams |
 | `bambu_filaments.set_note` | `spool_id`, `note` | Set the note |
 | `bambu_filaments.set_filament_id` | `spool_id`, `filament_id` | Link a Bambu slicer profile (`GFA00` = PLA Basic, `GFL99` = Generic PLA); `""` unlinks |
-| `bambu_filaments.update_spool` | `spool_id` + any of `vendor`, `material`, `name`, `color`, `total_g`, `remaining_g`, `note`, `filament_id`, `display_name` | Change fields; only given fields are written |
-| `bambu_filaments.create_spool` | `color_code` **or** `vendor`, `material`, `name`, `color`; plus `total_g`, `remaining_g`, `filament_id`, `display_name`, `note`, `count` | Add spool(s); `color_code` = 5-digit code on the Bambu box (fills everything else), `filament_id: ""` for third-party brands, `count` 1–50 |
+| `bambu_filaments.update_spool` | `spool_id` + any of `vendor`, `material`, `name`, `color`, `total_g`, `remaining_g`, `note`, `filament_id`, `display_name`, `price`, `image` | Change fields; only given fields are written |
+| `bambu_filaments.create_spool` | `color_code` **or** `vendor`, `material`, `name`, `color`; plus `total_g`, `remaining_g`, `filament_id`, `display_name`, `note`, `price`, `image`, `count` | Add spool(s); `color_code` = 5-digit code on the Bambu box (fills everything else), `filament_id: ""` for third-party brands, `count` 1–50 |
 | `bambu_filaments.delete_spool` | `spool_id` | Delete from the cloud library |
 | `bambu_filaments.get_catalog` | – | Vendor/product combinations the cloud accepts, plus your own slicer presets as `presets` (response data) |
 | `bambu_filaments.get_shop_range` | – | Colors the Bambu shop currently sells: code, product line, hex, stock state, shop link, plus a product photo per color code (response data; needs the shop comparison option) |
 | `bambu_filaments.refresh_shop` | `products` (optional) | Reads the Bambu shop now, in the background: only the pages of the given product lines (about 4 s per page), or the whole range without (about 3 min) |
 
 `spool_id` is the cloud id, shown as attribute on every spool sensor. Write actions are **admin-only** — they change your Bambu account.
+
+### Prices and own images
+
+The Bambu cloud has no field for either, so both are stored in Home Assistant only and never appear on the share page. Set them in the card's add/edit dialog (with a checkbox for all spools of the same product or color) or with the `price` / `image` fields of `create_spool` and `update_spool`; `0` / empty clears them. When stock dedup replaces a manual spool, its price moves to the new RFID spool.
+
+- **Price** is what the full spool cost, in Home Assistant's currency. Each spool with a price gets a *Remaining value* sensor. A statistics graph card of that sensor (*change*) shows the filament cost per day, week or month.
+- **Image** is for third-party spools (Bambu Lab colors have the shop photos): an `http(s)` address or a path like `/local/filament/black-petg.png` (file in `config/www/filament/`). Cards show it with `show_images: true`, the spool's entity picture always does.
 
 ## Dashboard card
 
@@ -171,7 +180,7 @@ Everything is configurable in the visual editor.
 |---|---|---|
 | `mode` | `spools` | `spools` (your library) or `missing` (current shop colors you don't own) |
 | `layout` | `list` | `list` (rows) or `tiles` (grid) |
-| `show_images` | `false` | Bambu shop product photo instead of the color square (Bambu colors with a known color code; needs the shop comparison option) |
+| `show_images` | `false` | Photo instead of the color square: the own image of a third-party spool or the Bambu shop product photo (Bambu colors with a known color code; needs the shop comparison option) |
 | `entity` | auto | The aggregate spools sensor |
 | `title` | "Filament" | Card title ("" hides the header) |
 | `group_by` | `line` | `line` (brand + product), `product` (product across brands), `material`, `none` |
