@@ -6,7 +6,7 @@
 // Must match "version" in manifest.json (enforced by CI). The backend sends
 // its version in the spools sensor attributes; a mismatch means this browser
 // tab still runs a cached copy of the card from before an update.
-const CARD_VERSION = "2.6.0";
+const CARD_VERSION = "2.6.1";
 
 // HA's frontend service worker matches its cache entries without the query
 // string, so the ?v=<version> bump on the Lovelace resource does not defeat it
@@ -67,8 +67,14 @@ const STR = {
     d_total: "Spool size (g)",
     d_price: (cur) => `Price, full spool (${cur})`,
     d_price_all: (n) => `Same price for all ${n} spools of this product (same size)`,
-    d_image: "Own image (address or /local/…)",
-    d_image_hint: "Shown on cards with photos turned on. Stays in Home Assistant.",
+    d_image: "Own image",
+    d_image_url: "or its address (https://… or /local/…)",
+    d_image_up: "Upload image",
+    d_image_busy: "Uploading…",
+    d_image_del: "Remove image",
+    d_image_hint: "Shown on cards with photos turned on, instead of the shop photo. Not sent to Bambu.",
+    d_image_type: "Only JPG, PNG and GIF images work.",
+    d_image_fail: "The upload failed (10 MB at most).",
     d_image_all: (n) => `Same image for all ${n} spools of this color`,
     d_image_bad: "The image needs an http(s) address or a path like /local/spool.png.",
     d_remaining: "Remaining (g)",
@@ -190,8 +196,14 @@ const STR = {
     d_total: "Spulengröße (g)",
     d_price: (cur) => `Preis, volle Spule (${cur})`,
     d_price_all: (n) => `Gleicher Preis für alle ${n} Spulen dieser Sorte (gleiche Größe)`,
-    d_image: "Eigenes Bild (Adresse oder /local/…)",
-    d_image_hint: "Erscheint auf Karten mit eingeschalteten Fotos. Bleibt in Home Assistant.",
+    d_image: "Eigenes Bild",
+    d_image_url: "oder die Adresse (https://… oder /local/…)",
+    d_image_up: "Bild hochladen",
+    d_image_busy: "Lädt hoch…",
+    d_image_del: "Bild entfernen",
+    d_image_hint: "Erscheint auf Karten mit eingeschalteten Fotos, anstelle des Shop-Fotos. Geht nicht an Bambu.",
+    d_image_type: "Es gehen nur JPG-, PNG- und GIF-Bilder.",
+    d_image_fail: "Das Hochladen hat nicht geklappt (höchstens 10 MB).",
     d_image_all: (n) => `Gleiches Bild für alle ${n} Spulen dieser Farbe`,
     d_image_bad: "Das Bild braucht eine http(s)-Adresse oder einen Pfad wie /local/spule.png.",
     d_remaining: "Restgewicht (g)",
@@ -360,14 +372,48 @@ function safeUrl(u) {
   return typeof u === "string" && SAFE_URL_RE.test(u);
 }
 
-// Own image of a third-party spool: an http(s) address or a path on this Home Assistant.
+// Own image of a spool: an http(s) address or a path on this Home Assistant.
 // Same rule as the backend (extras.py).
 const OWN_IMAGE_RE = /^(?:https?:\/\/[^\s"'<>\\]+|\/[^\/\s"'<>\\][^\s"'<>\\]*)$/;
-const isBambu = (vendor) => (vendor || "").trim().toLowerCase() === "bambu lab";
 function ownImage(s) {
-  if (isBambu(s.vendor)) return null;
   const url = s.image || (s._spools || []).find((x) => x.image)?.image;
   return typeof url === "string" && OWN_IMAGE_RE.test(url) ? url : null;
+}
+
+// Photos are scaled down in the browser before the upload: quicker from a
+// phone, and it drops the metadata (a phone photo can carry its location -
+// Home Assistant serves uploaded images to anyone who knows the address).
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif"];
+async function shrinkImage(file, max = 1024) {
+  if (file.type === "image/gif") return file; // may be animated
+  const src = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, file.type, 0.9));
+    if (!blob) throw new Error("image conversion failed");
+    return blob;
+  } finally {
+    URL.revokeObjectURL(src);
+  }
+}
+
+// Stores an image in Home Assistant's own image store (the one behind the
+// person pictures) and returns its address.
+async function uploadImage(hass, file) {
+  const body = new FormData();
+  body.append("file", await shrinkImage(file), `spool.${file.type.slice(6)}`);
+  const resp = await hass.fetchWithAuth("/api/image/upload", { method: "POST", body });
+  if (!resp.ok) throw new Error(`upload failed (${resp.status})`);
+  const { id } = await resp.json();
+  if (!/^[0-9a-z_]+$/i.test(id || "")) throw new Error("unexpected upload response");
+  return `/api/image/serve/${id}/512x512`;
 }
 
 // Spools of the same product line and size (price) / of the same color (image).
@@ -1525,6 +1571,13 @@ class BambuFilamentsCard extends HTMLElement {
           border-radius:8px; background:var(--secondary-background-color, #2b313c);
           color:var(--primary-text-color, #e3e5ea); font-size:1rem; }
         select { box-sizing:border-box; width:100%; }
+        .imgrow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+        .imgrow button { padding:8px 12px; border-radius:8px; border:none; cursor:pointer;
+          font-size:0.9em; background:var(--secondary-background-color, #2b313c);
+          color:var(--primary-text-color, #e3e5ea); }
+        .imgrow button:disabled { opacity:.6; }
+        .imgprev { width:56px; height:56px; border-radius:8px; object-fit:cover; background:#f2f2f2; }
+        .imgtitle { font-size:0.85em; color:var(--secondary-text-color, #9aa1ad); margin-bottom:-6px; }
         #row-custom, #row-image { display:flex; flex-direction:column; gap:10px; }
         [hidden] { display:none !important; }
         input[type=color] { width:100%; height:38px; padding:2px; border-radius:8px;
@@ -1606,7 +1659,14 @@ class BambuFilamentsCard extends HTMLElement {
           <label>${esc(t.d_price(this._hass?.config?.currency || "EUR"))}<input id="f-price" type="number" min="0" max="100000" step="0.01" inputmode="decimal" value="${isEdit ? (spool.price ?? "") : ""}"/></label>
           ${allBox("f-price-all", lineMates, t.d_price_all)}
           <div id="row-image">
-          <label>${esc(t.d_image)}<input id="f-image" type="text" maxlength="500" autocomplete="off" placeholder="/local/filament/petg.png" value="${isEdit ? esc(spool.image || "") : ""}"/></label>
+          <div class="imgtitle">${esc(t.d_image)}</div>
+          <div class="imgrow">
+            <img class="imgprev" alt="" referrerpolicy="no-referrer" hidden/>
+            <button type="button" class="img-up">${esc(t.d_image_up)}</button>
+            <button type="button" class="img-del" hidden>${esc(t.d_image_del)}</button>
+            <input id="f-file" type="file" accept="${IMAGE_TYPES.join(",")}" hidden/>
+          </div>
+          <label>${esc(t.d_image_url)}<input id="f-image" type="text" maxlength="500" autocomplete="off" placeholder="/local/filament/petg.png" value="${isEdit ? esc(spool.image || "") : ""}"/></label>
           ${allBox("f-image-all", colorMates, t.d_image_all)}
           <div class="dhint">${esc(t.d_image_hint)}</div>
           </div>
@@ -1640,16 +1700,53 @@ class BambuFilamentsCard extends HTMLElement {
         oidx >= 0 ? `p:${oidx}` : pidx >= 0 ? String(pidx) : keepCurrent ? "keep" : "";
     }
 
-    // Own images are for third-party spools; Bambu colors have shop photos.
-    const dialogVendor = () => {
-      const v = root.querySelector("#f-vendor").value;
-      return v === "__custom__" ? root.querySelector("#f-cvendor").value : v;
+    // Own image: an upload only fills the address field, so saving works the
+    // same for uploaded and linked images.
+    const imgField = root.querySelector("#f-image");
+    const imgPrev = root.querySelector(".imgprev");
+    const imgUp = root.querySelector(".img-up");
+    const imgFile = root.querySelector("#f-file");
+    const imageValue = () => imgField.value.trim().replace(/ /g, "%20");
+    const syncImage = () => {
+      const url = imageValue();
+      const usable = OWN_IMAGE_RE.test(url);
+      if (usable && imgPrev.getAttribute("src") !== url) imgPrev.src = url;
+      imgPrev.hidden = !usable;
+      root.querySelector(".img-del").hidden = !url;
     };
-    const syncImageRow = () => { root.querySelector("#row-image").hidden = isBambu(dialogVendor()); };
-    for (const id of ["f-vendor", "f-cvendor"]) {
-      for (const ev of ["input", "change"]) root.querySelector(`#${id}`)?.addEventListener(ev, syncImageRow);
-    }
-    syncImageRow();
+    imgPrev.addEventListener("error", () => { imgPrev.hidden = true; });
+    imgField.addEventListener("change", syncImage);
+    root.querySelector(".img-del").addEventListener("click", () => {
+      imgField.value = "";
+      syncImage();
+    });
+    imgUp.addEventListener("click", () => imgFile.click());
+    imgFile.addEventListener("change", async () => {
+      const file = imgFile.files[0];
+      imgFile.value = ""; // the same file can be picked again
+      if (!file) return;
+      const err = root.querySelector(".derr");
+      const saveBtn = root.querySelector(".dlg-save");
+      err.hidden = true;
+      if (!IMAGE_TYPES.includes(file.type)) {
+        err.hidden = false;
+        err.textContent = t.d_image_type;
+        return;
+      }
+      imgUp.disabled = saveBtn.disabled = true;
+      imgUp.textContent = t.d_image_busy;
+      try {
+        imgField.value = await uploadImage(this._hass, file);
+        syncImage();
+      } catch (e) {
+        err.hidden = false;
+        err.textContent = t.d_image_fail;
+      } finally {
+        imgUp.disabled = saveBtn.disabled = false;
+        imgUp.textContent = t.d_image_up;
+      }
+    });
+    syncImage();
 
     const close = () => {
       host.remove();
@@ -1827,8 +1924,7 @@ class BambuFilamentsCard extends HTMLElement {
       }
       if (val("f-display")) data.display_name = val("f-display");
       const price = Math.max(0, Number(val("f-price")) || 0);
-      const withImage = !isBambu(dialogVendor());
-      const image = withImage ? val("f-image").replace(/ /g, "%20") : "";
+      const image = imageValue();
       if (image && !OWN_IMAGE_RE.test(image)) {
         err.hidden = false;
         err.textContent = t.d_image_bad;
@@ -1865,7 +1961,7 @@ class BambuFilamentsCard extends HTMLElement {
           const note = val("f-note");
           if (!same(note, spool.note)) upd.note = note;
           if (price !== (spool.price || 0)) upd.price = price;
-          if (withImage && image !== (spool.image || "")) upd.image = image;
+          if (image !== (spool.image || "")) upd.image = image;
           if (Object.keys(upd).length > 1) {
             await this._hass.callService("bambu_filaments", "update_spool", upd);
           }
@@ -1877,7 +1973,7 @@ class BambuFilamentsCard extends HTMLElement {
             }
           };
           apply("#f-price-all", lineMates, "price", price);
-          if (withImage) apply("#f-image-all", colorMates, "image", image);
+          apply("#f-image-all", colorMates, "image", image);
           for (const [id, fields] of mates) {
             await this._hass.callService("bambu_filaments", "update_spool", { spool_id: id, ...fields });
           }

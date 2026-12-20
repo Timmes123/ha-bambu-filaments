@@ -18,7 +18,7 @@ from .api import AuthExpired, BambuCloudError
 from .colors import compact_hex
 from .const import DOMAIN, SERVICE_REFRESH
 from .coordinator import BambuFilamentsCoordinator
-from .extras import MAX_PRICE, is_bambu, valid_image
+from .extras import MAX_PRICE, valid_image
 
 SERVICE_SET_REMAINING = "set_remaining"
 SERVICE_SET_NOTE = "set_note"
@@ -122,12 +122,8 @@ UPDATE_FIELD_MAP = {
 }
 
 
-def _local_fields(call: ServiceCall, vendor: Any) -> dict[str, Any]:
+def _local_fields(call: ServiceCall) -> dict[str, Any]:
     """The fields kept in Home Assistant instead of the cloud."""
-    if call.data.get("image") and is_bambu(vendor):
-        raise HomeAssistantError(
-            "image is for third-party spools only - Bambu Lab colors use the shop photos"
-        )
     return {key: call.data[key] for key in ("price", "image") if key in call.data}
 
 
@@ -261,7 +257,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(
                 "create_spool needs material, name and color - or a Bambu color_code"
             )
-        local = _local_fields(call, data["vendor"])
+        local = _local_fields(call)
         # The create endpoint takes #RRGGBB like Studio; a transparent color
         # keeps its alpha (#00000000 = Natural support, verified 2026-11-24 -
         # without it the spool becomes Black);
@@ -392,8 +388,8 @@ def async_register_services(hass: HomeAssistant) -> None:
             fields["color"] = color
             fields["colors"] = [color]
         spool_id = call.data["spool_id"]
-        coordinator, spool = _find_spool(hass, spool_id)
-        local = _local_fields(call, call.data.get("vendor") or spool.get("filamentVendor"))
+        coordinator, _spool = _find_spool(hass, spool_id)
+        local = _local_fields(call)
         if not fields and not local:
             raise HomeAssistantError("update_spool needs at least one field to change")
         if fields:

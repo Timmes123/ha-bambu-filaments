@@ -100,10 +100,10 @@ Shown on the **Features** step during setup and behind *Configure*: polling inte
 
 ### Prices and own images
 
-The Bambu cloud has no field for either, so both are stored in Home Assistant only and never appear on the share page. Set them in the card's add/edit dialog (with a checkbox for all spools of the same product or color) or with the `price` / `image` fields of `create_spool` and `update_spool`; `0` / empty clears them. When stock dedup replaces a manual spool, its price moves to the new RFID spool.
+The Bambu cloud has no field for either, so both are stored in Home Assistant only and never appear on the share page. Set them in the card's add/edit dialog (with a checkbox for all spools of the same product or color) or with the `price` / `image` fields of `create_spool` and `update_spool`; `0` / empty clears them. When stock dedup replaces a manual spool, price and image move to the new RFID spool.
 
 - **Price** is what the full spool cost, in Home Assistant's currency. Each spool with a price gets a *Remaining value* sensor. A statistics graph card of that sensor (*change*) shows the filament cost per day, week or month.
-- **Image** is for third-party spools (Bambu Lab colors have the shop photos): an `http(s)` address or a path like `/local/filament/black-petg.png` (file in `config/www/filament/`). Cards show it with `show_images: true`, the spool's entity picture always does.
+- **Image**: upload one in the dialog (JPG, PNG or GIF; on a phone also straight from the camera) or enter an `http(s)` address or a path like `/local/filament/black-petg.png`. Cards show it with `show_images: true`, ahead of the Bambu shop photo; the spool's entity picture always does. Uploads go to Home Assistant's own image store, which serves an image without login to anyone who knows its random address.
 
 ## Dashboard card
 
@@ -180,7 +180,7 @@ Everything is configurable in the visual editor.
 |---|---|---|
 | `mode` | `spools` | `spools` (your library) or `missing` (current shop colors you don't own) |
 | `layout` | `list` | `list` (rows) or `tiles` (grid) |
-| `show_images` | `false` | Photo instead of the color square: the own image of a third-party spool or the Bambu shop product photo (Bambu colors with a known color code; needs the shop comparison option) |
+| `show_images` | `false` | Photo instead of the color square: the spool's own image, else the Bambu shop product photo (Bambu colors with a known color code; needs the shop comparison option) |
 | `entity` | auto | The aggregate spools sensor |
 | `title` | "Filament" | Card title ("" hides the header) |
 | `group_by` | `line` | `line` (brand + product), `product` (product across brands), `material`, `none` |

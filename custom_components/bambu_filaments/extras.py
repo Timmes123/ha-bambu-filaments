@@ -1,7 +1,5 @@
 """Per-spool data the Bambu cloud has no field for: price and own image.
 
-The image is for third-party spools only - Bambu Lab colors have shop photos.
-
 Kept in Home Assistant's storage, keyed by the cloud's spool id. Nothing here
 is sent to Bambu, and the public share page does not show it.
 """
@@ -33,10 +31,6 @@ def valid_image(value: Any) -> str:
     return text
 
 
-def is_bambu(vendor: Any) -> bool:
-    return str(vendor or "").strip().lower() == "bambu lab"
-
-
 class SpoolExtras:
     """Price (of the full spool) and image address per spool id."""
 
@@ -59,11 +53,8 @@ class SpoolExtras:
         """Price of the full spool in Home Assistant's currency."""
         return self._spools.get(spool_id, {}).get("price")
 
-    def image(self, spool: dict[str, Any]) -> str | None:
-        """Own image of a third-party spool."""
-        if is_bambu(spool.get("filamentVendor")):
-            return None
-        return self._spools.get(spool.get("id"), {}).get("image")
+    def image(self, spool_id: Any) -> str | None:
+        return self._spools.get(spool_id, {}).get("image")
 
     def value(self, spool: dict[str, Any]) -> float | None:
         """What the remaining filament is worth, None without a price."""
@@ -85,12 +76,13 @@ class SpoolExtras:
         await self._async_save()
 
     async def async_replace(self, old_id: int, new_id: int) -> None:
-        """Stock dedup: the RFID spool takes over the manual entry's price."""
-        if (old := self._spools.pop(old_id, None)) is None:
-            return
-        if (price := old.get("price")) and self.price(new_id) is None:
-            self._spools.setdefault(new_id, {})["price"] = price
-        await self._async_save()
+        """Stock dedup: the RFID spool takes over the manual entry's data.
+
+        What the RFID spool already has of its own wins.
+        """
+        if old := self._spools.pop(old_id, None):
+            self._spools[new_id] = {**old, **self._spools.get(new_id, {})}
+            await self._async_save()
 
     async def async_forget(self, spool_id: int) -> None:
         if self._spools.pop(spool_id, None):

@@ -265,7 +265,7 @@
         },
         "image": {
           "name": "Image",
-          "description": "Own image of a third-party spool: an http(s) address or a path like /local/filament/black-petg.png; empty clears it. Stored in Home Assistant only."
+          "description": "Own image: an http(s) address or a path like /local/filament/black-petg.png; empty clears it. Stored in Home Assistant only."
         }
       }
     },
@@ -319,7 +319,7 @@
         },
         "image": {
           "name": "Image",
-          "description": "Own image of a third-party spool: an http(s) address or a path like /local/filament/black-petg.png; empty clears it. Stored in Home Assistant only."
+          "description": "Own image: an http(s) address or a path like /local/filament/black-petg.png; empty clears it. Stored in Home Assistant only."
         }
       }
     },

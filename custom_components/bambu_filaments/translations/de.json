@@ -265,7 +265,7 @@
         },
         "image": {
           "name": "Bild",
-          "description": "Eigenes Bild einer Fremdspule: eine http(s)-Adresse oder ein Pfad wie /local/filament/schwarz-petg.png; leer löscht es. Wird nur in Home Assistant gespeichert."
+          "description": "Eigenes Bild: eine http(s)-Adresse oder ein Pfad wie /local/filament/schwarz-petg.png; leer löscht es. Wird nur in Home Assistant gespeichert."
         }
       }
     },
@@ -319,7 +319,7 @@
         },
         "image": {
           "name": "Bild",
-          "description": "Eigenes Bild einer Fremdspule: eine http(s)-Adresse oder ein Pfad wie /local/filament/schwarz-petg.png; leer löscht es. Wird nur in Home Assistant gespeichert."
+          "description": "Eigenes Bild: eine http(s)-Adresse oder ein Pfad wie /local/filament/schwarz-petg.png; leer löscht es. Wird nur in Home Assistant gespeichert."
         }
       }
     },

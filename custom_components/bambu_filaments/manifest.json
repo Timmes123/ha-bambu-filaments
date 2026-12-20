@@ -3,11 +3,11 @@
   "name": "Bambu Filaments",
   "codeowners": ["@Timmes123"],
   "config_flow": true,
-  "dependencies": ["http", "lovelace"],
+  "dependencies": ["http", "image_upload", "lovelace"],
   "documentation": "https://github.com/Timmes123/ha-bambu-filaments",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/Timmes123/ha-bambu-filaments/issues",
   "requirements": ["curl_cffi>=0.13.0"],
-  "version": "2.6.0"
+  "version": "2.6.1"
 }

@@ -92,10 +92,9 @@ def spool_attributes(
         "slot_id": spool.get("slotId"),
         # The AMS tray uuid from the spool's tags (ha-bambulab: tray_uuid).
         "rfid": spool.get("RFID") or None,
-        # Local data, not in the cloud: price of the full spool, own
-        # image of a third-party spool.
+        # Local data, not in the cloud: price of the full spool, own image.
         "price": coordinator.extras.price(spool.get("id")),
-        "image": coordinator.extras.image(spool),
+        "image": coordinator.extras.image(spool.get("id")),
     }
 
 
@@ -342,7 +341,7 @@ class SpoolRemainingSensor(SpoolEntityBase):
     @property
     def entity_picture(self) -> str | None:
         if spool := self._spool:
-            return self.coordinator.extras.image(spool) or _swatch_picture(
+            return self.coordinator.extras.image(self._spool_id) or _swatch_picture(
                 _spool_colors(spool)
             )
         return None
