@@ -29,14 +29,14 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .colors import BambuColorDB, normalize_hex
-from .const import AMS_TYPE_BY_MODEL, BAMBULAB_DOMAIN
+from .const import AMS_TYPE_BY_MODEL, BAMBULAB_DOMAIN, BUILTIN_AMS_ID
 
 _LOGGER = logging.getLogger(__name__)
 
 BAMBULAB_REPO_URL = "https://github.com/greghesp/ha-bambulab"
 
 # unique_id shape of ha-bambulab's AMS tray sensors (sensor.py):
-#   {device_type}_{printer_serial}_AMS_{ams_serial}_tray_{1..4}
+#   {device_type}_{printer_serial}_AMS_{ams_serial}_tray_{1..4}  (AMS 3H: 1..9, AMS 3P: 1..7)
 # External-spool holders have no RFID reader on current printers and the
 # ams/sync endpoint needs an AMS serial, so those sensors are not considered.
 _AMS_TRAY_RE = re.compile(r"^(?P<dev>[^_]+)_(?P<serial>[^_]+)_AMS_(?P<ams>[^_]+)_tray_(?P<n>\d+)$")
@@ -125,7 +125,7 @@ class MountedTray:
     material: str
     color: str
     tray_weight: int
-    remain: int
+    remain: int  # percent, -1 = unknown
     printer_serial: str
     printer_name: str
     ams_serial: str
@@ -133,6 +133,8 @@ class MountedTray:
     ams_id: int
     slot_id: str
     active: bool = False
+    # Exact grams, only reported by newer printers (H3C, P3C); None otherwise.
+    remain_g: int | None = None
     # All colors of the spool (multi-color spools carry several); the tray
     # sensor's `cols` attribute, falling back to the single `color`.
     colors: list[str] = field(default_factory=list)
@@ -140,6 +142,18 @@ class MountedTray:
     @property
     def location(self) -> str:
         return f"{self.printer_name} {self.ams_model or 'AMS'} slot {int(self.slot_id) + 1}"
+
+    def net_weight(self, total: int) -> int | None:
+        """Remaining grams of a spool holding `total` g, None when unknown.
+
+        Same rule as Studio: the printer's own gram value when it reports
+        one, else derived from the percentage.
+        """
+        if self.remain_g is not None:
+            return max(0, min(total, self.remain_g))
+        if self.remain < 0:
+            return None
+        return max(0, min(total, round(total * self.remain / 100)))
 
     @property
     def all_colors(self) -> list[str]:
@@ -195,6 +209,10 @@ def scan_mounted_rfid_trays(hass: HomeAssistant) -> list[MountedTray]:
             remain = int(attrs.get("remain", -1))
         except (TypeError, ValueError):
             remain = -1
+        try:
+            remain_g = round(float(attrs.get("remaining_weight_g")))
+        except (TypeError, ValueError):
+            remain_g = None  # printer reports percent only
         cols = attrs.get("cols")
         colors = [str(c) for c in cols if c] if isinstance(cols, (list, tuple)) else []
         trays.append(
@@ -214,6 +232,7 @@ def scan_mounted_rfid_trays(hass: HomeAssistant) -> list[MountedTray]:
                 ams_id=ams_id,
                 slot_id=slot_id,
                 active=bool(attrs.get("active")),
+                remain_g=remain_g if remain_g is not None and remain_g >= 0 else None,
                 colors=colors,
             )
         )
@@ -228,16 +247,19 @@ def _tray_location(
 ) -> tuple[int, str, str, str] | None:
     """(cloud amsId, 0-based slotId, printer name, AMS model) of a tray sensor."""
     # The AMS index (cloud amsId) comes from ha-bambulab's device name:
-    # regular units are named 1-based (AMS_1 -> 0), AMS HT keeps 128+.
+    # regular units are named 1-based (AMS_1 -> 0), AMS HT keeps 128+. An AMS
+    # built into the printer is named after its model (AMS_3H) instead.
     device = dev_reg.async_get(entry.device_id) if entry.device_id else None
     if device is None:
         return None
-    index_match = _AMS_DEVICE_INDEX_RE.search(device.name or "")
-    if index_match is None:
-        _LOGGER.debug("Cannot derive the AMS index for %s", entry.entity_id)
-        return None
-    n = int(index_match.group("n"))
-    ams_id = n - 1 if n < 128 else n
+    ams_id = BUILTIN_AMS_ID.get(device.model or "")
+    if ams_id is None:
+        index_match = _AMS_DEVICE_INDEX_RE.search(device.name or "")
+        if index_match is None:
+            _LOGGER.debug("Cannot derive the AMS index for %s", entry.entity_id)
+            return None
+        n = int(index_match.group("n"))
+        ams_id = n - 1 if n < 128 else n
     printer_name = match.group("dev")
     printer_dev = dev_reg.async_get(device.via_device_id) if device.via_device_id else None
     if printer_dev is not None:
@@ -348,7 +370,9 @@ def build_ams_sync_item(
         material = tray.material
         name = re.sub(r"^Bambu\s+", "", tray.tray_name).strip() or material
     total = tray.tray_weight if tray.tray_weight > 0 else 1000
-    net = total if tray.remain < 0 else max(0, min(total, round(total * tray.remain / 100)))
+    net = tray.net_weight(total)
+    if net is None:
+        net = total
     color8 = normalize_hex(tray.color)
     color6 = color8[:7] or "#FFFFFF"
     colors8 = [h for h in (normalize_hex(c) for c in tray.all_colors) if h]

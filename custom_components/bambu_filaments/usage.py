@@ -27,7 +27,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import BUILTIN_AMS_ID, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +39,13 @@ STORAGE_VERSION = 1
 SWITCH_TIME_TOLERANCE = timedelta(minutes=2)
 # Long prints run for days; a switch is kept until its job is booked.
 SWITCH_MAX_AGE = timedelta(days=30)
+# Flat slot blocks of units that do not follow unit * 4 + tray:
+# (first flat index, slot count, cloud amsId).
+_FLAT_BLOCKS = (
+    (24, 4, 16),  # AMS Lite on an A2L
+    (28, 9, BUILTIN_AMS_ID["AMS 3H"]),
+    (37, 7, BUILTIN_AMS_ID["AMS 3P"]),
+)
 
 
 def parse_task_time(value: Any) -> datetime | None:
@@ -56,7 +63,8 @@ def slot_from_mapping(item: dict[str, Any]) -> tuple[int, int] | None:
 
     Verified live: the cloud fills `amsId`/`slotId` with 0 for every entry;
     the real position is the flat `ams` index Studio uses everywhere
-    (unit * 4 + tray for regular units, 16-23 for AMS HT units 128+).
+    (DevAms::GetTrayId): unit * 4 + tray for regular units, 16-23 for AMS HT
+    units 128+, then one block per special unit - see _FLAT_BLOCKS.
     """
     ams = item.get("ams")
     if isinstance(ams, bool) or not isinstance(ams, int):
@@ -65,6 +73,9 @@ def slot_from_mapping(item: dict[str, Any]) -> tuple[int, int] | None:
         return ams // 4, ams % 4
     if 16 <= ams < 24:
         return 128 + (ams - 16), 0
+    for first, count, ams_id in _FLAT_BLOCKS:
+        if first <= ams < first + count:
+            return ams_id, ams - first
     return None
 
 

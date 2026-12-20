@@ -56,7 +56,13 @@ REMAINING_PUSH_COOLDOWN_S = 600
 # whose AMS slot sensors feed the auto-register feature.
 BAMBULAB_DOMAIN = "bambu_lab"
 # ha-bambulab AMS device model string -> cloud amsType (see AMS_TYPE_NAMES in the card).
-AMS_TYPE_BY_MODEL = {"AMS": 1, "AMS Lite": 2, "AMS 2 Pro": 3, "AMS HT": 4}
+AMS_TYPE_BY_MODEL = {
+    "AMS": 1, "AMS Lite": 2, "AMS 2 Pro": 3, "AMS HT": 4, "AMS 3H": 6, "AMS 3P": 7,
+}
+# Cloud amsId of the AMS built into a printer (H3C: AMS 3H with 9 slots, P3C:
+# AMS 3P with 7). One per printer; ids as seen in the cloud library (H3C) and
+# in ha-bambulab's P3C capture.
+BUILTIN_AMS_ID = {"AMS 3H": 32, "AMS 3P": 33}
 COLOR_LANGS = ["auto", "de", "en"]
 
 SERVICE_REFRESH = "refresh"

@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from .share import ShareLink
     from .shop import BambuShopRange
 from .const import (
+    BUILTIN_AMS_ID,
     DEFAULT_AUTO_DEDUP,
     DEFAULT_COLOR_LANG,
     DEFAULT_SCAN_INTERVAL_MIN,
@@ -516,12 +517,11 @@ class BambuFilamentsCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]
             total = spool.get("totalNetWeight")
             if not isinstance(total, (int, float)) or total <= 0:
                 total = tray.tray_weight if tray.tray_weight > 0 else 1000
-            if tray.remain < 0:
+            net = tray.net_weight(int(total))
+            if net is None:
                 net = stored  # AMS weight unknown: keep the library's
-            else:
-                net = max(0, min(int(total), round(int(total) * tray.remain / 100)))
             if not moved:
-                if tray.remain < 0 or net == stored:
+                if net == stored:
                     continue
                 last = self._last_push.get(tray.tray_uuid)
                 if last is not None and last[0] == net:
@@ -556,6 +556,10 @@ class BambuFilamentsCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]
                 )
                 if spool.get("trayIdName"):
                     item["trayIdName"] = spool["trayIdName"]
+                if not _moved and spool.get("amsSn"):
+                    # The cloud keys slots by amsSn + slotId: a weight update
+                    # must never point at another slot than the stored one.
+                    item["amsSn"] = spool["amsSn"]
                 items.append(item)
             try:
                 await self.hass.async_add_executor_job(self.client.ams_sync, dev_id, items)
@@ -1101,8 +1105,11 @@ class BambuFilamentsCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]
 
 
 def _pos_label(pos: tuple[int, int]) -> str:
-    """'AMS 1 slot 2' / 'AMS HT 1' from a cloud (amsId, slotId) position."""
+    """'AMS 1 slot 2' / 'AMS HT 1' / 'AMS 3H slot 5' from a cloud (amsId, slotId) position."""
     ams, slot = pos
+    for model, ams_id in BUILTIN_AMS_ID.items():
+        if ams == ams_id:
+            return f"{model} slot {slot + 1}"
     if ams >= 128:
         return f"AMS HT {ams - 127}"
     return f"AMS {ams + 1} slot {slot + 1}"
@@ -1116,7 +1123,17 @@ def _first(value: Any) -> str:
 
 
 def _sanitize_spool(spool: dict[str, Any]) -> dict[str, Any]:
-    """Coerce cloud weight fields to numbers so sums and sensors never throw."""
+    """Coerce cloud weight fields to numbers so sums and sensors never throw.
+
+    Also settles what kind of spool it is: one with an RFID is an RFID spool,
+    Studio's own rule. Spools first loaded into an AMS 3H / AMS 3P arrive with
+    createType "manual" although they carry an RFID, which would hide them
+    from stock dedup - or offer them to it as a manual duplicate to delete.
+    The cloud's original value stays visible in the diagnostics.
+    """
+    if spool.get("createType") == "manual" and str(spool.get("RFID") or "").strip("0 "):
+        spool["createType"] = "ams"
+        spool["createTypeCloud"] = "manual"
     for key, default in (("netWeight", 0), ("totalNetWeight", None)):
         value = spool.get(key)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
