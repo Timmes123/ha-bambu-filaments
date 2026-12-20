@@ -83,6 +83,7 @@ const STR = {
     e_sort: "Sort by", s_name: "Name", s_rem_asc: "Remaining (low first)", s_rem_desc: "Remaining (high first)",
     s_code: "Bambu color code (palette order)",
     e_combine: "Combine identical spools (sum remaining)",
+    e_stack_dialog: "Open combined spools in a dialog instead of expanding them",
     e_filters: "Filters",
     e_max_g: "Only show below (g, empty = off)",
     e_max_pct: "Only show below (%, empty = off)",
@@ -196,6 +197,7 @@ const STR = {
     e_sort: "Sortieren nach", s_name: "Name", s_rem_asc: "Restmenge (wenig zuerst)", s_rem_desc: "Restmenge (viel zuerst)",
     s_code: "Bambu-Farbcode (Farbpalette)",
     e_combine: "Gleiche Filamente zusammenfassen (Rest addieren)",
+    e_stack_dialog: "Zusammengefasste Spulen im Dialog öffnen statt aufklappen",
     e_filters: "Filter",
     e_max_g: "Nur anzeigen unter (g, leer = aus)",
     e_max_pct: "Nur anzeigen unter (%, leer = aus)",
@@ -271,6 +273,7 @@ const DEFAULTS = {
   group_by: "line",
   sort: "name",
   combine: false,
+  stack_dialog: false,
   only_in_printer: false,
   show_add: true,
   show_empty: true,
@@ -444,6 +447,7 @@ class BambuFilamentsCard extends HTMLElement {
       this._dialogHost?.remove();
       this._dialogHost = null;
       this._details = null;
+      this._stackView = null;
     }, 0);
   }
 
@@ -629,6 +633,7 @@ class BambuFilamentsCard extends HTMLElement {
     }
 
     this._lastState = st;
+    this._refreshStack(spools);
     const scroll = c.max_height ? `style="max-height:${Number(c.max_height)}px;overflow-y:auto"` : "";
     const backendVersion = st.attributes.version;
     const stale = backendVersion && backendVersion !== CARD_VERSION;
@@ -661,9 +666,15 @@ class BambuFilamentsCard extends HTMLElement {
     );
     // A combined ×n row expands/collapses its individual spools on click
     // (single rows open the details dialog, editing goes through the cog icon).
+    // With stack_dialog it opens them in a dialog instead.
     this.shadowRoot.querySelectorAll(".item[data-key]").forEach((el) =>
       el.addEventListener("click", () => {
         const k = el.dataset.key;
+        if (c.stack_dialog) {
+          const stack = spools.find((s) => s._key === k);
+          if (stack) this._openStack(t, stack);
+          return;
+        }
         this._expandedStacks.has(k)
           ? this._expandedStacks.delete(k)
           : this._expandedStacks.add(k);
@@ -941,6 +952,159 @@ class BambuFilamentsCard extends HTMLElement {
   // (HA's own statistics-graph card, so it uses the long-term statistics and
   // reaches back further than the recorder's purge window). "Edit" hands
   // over to the edit dialog.
+  // stack_dialog: a combined ×n entry opens its physical spools in a dialog
+  // instead of expanding in place, where the child tiles push every
+  // following tile along. A spool row opens its details dialog, the cog its
+  // edit dialog.
+  _openStack(t, stack) {
+    if (this._dialogHost) return;
+    const host = document.createElement("div");
+    const root = host.attachShadow({ mode: "open" });
+    root.innerHTML = `${this._css()}
+      <style>
+        .overlay { position:fixed; inset:0; z-index:9999; background:rgba(0,0,0,.55);
+                   display:flex; align-items:center; justify-content:center;
+                   font-family: var(--primary-font-family, Roboto, "Segoe UI", sans-serif);
+                   color: var(--primary-text-color, #e3e5ea); }
+        .dlg { background:var(--card-background-color, #1c2027);
+               border:1px solid var(--divider-color, rgba(255,255,255,.12));
+               border-radius:14px; padding:18px; width:min(420px, calc(100vw - 48px));
+               max-height: calc(100vh - 48px); overflow-y:auto; box-sizing:border-box;
+               display:flex; flex-direction:column; gap:12px;
+               box-shadow:0 8px 32px rgba(0,0,0,.5); }
+        .xhead { display:flex; align-items:center; gap:12px; }
+        .xhead .swatch { width:42px; height:42px; border-radius:10px; }
+        .xtitle { font-size:1.1em; font-weight:600; }
+        .xsub { color:var(--secondary-text-color, #9aa1ad); font-size:0.88em; }
+        .xgrams { display:flex; justify-content:space-between; align-items:baseline; }
+        .xgrams b { font-size:1.3em; }
+        .xpct { color:var(--secondary-text-color, #9aa1ad); }
+        .xlist { border-top:1px solid var(--divider-color, rgba(255,255,255,.12)); }
+        .xlist .right { min-width:7.5em; }
+        .dbtns { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
+        .dbtns button { padding:8px 14px; border-radius:8px; border:none; cursor:pointer;
+          font-size:0.95em; }
+        .dlg-close { background:var(--secondary-background-color, #2b313c);
+          color:var(--primary-text-color, #e3e5ea); }
+      </style>
+      <div class="overlay">
+        <div class="dlg" role="dialog" aria-modal="true">
+          <div class="xhead">
+            ${this._swatchHtml(stack, "swatch")}
+            <div>
+              <div class="xtitle"></div>
+              <div class="xsub"></div>
+            </div>
+          </div>
+          <div>
+            <div class="xgrams"><span><b class="xrem"></b> / <span class="xtot"></span></span><span class="xpct"></span></div>
+            <div class="barbg"><div class="bar xbar"></div></div>
+          </div>
+          <div class="xlist"></div>
+          <div class="dbtns"><button class="dlg-close">${esc(t.x_close)}</button></div>
+        </div>
+      </div>`;
+    // Mounted like the details dialog (see _openDetails).
+    (document.querySelector("home-assistant")?.shadowRoot || document.body).appendChild(host);
+    this._dialogHost = host;
+    this._stackView = { root, key: stack._key, t, html: null };
+    this._fillStack(stack);
+    this._bindPhotoFallback(root);
+
+    const close = () => {
+      host.remove();
+      this._dialogHost = null;
+      this._stackView = null;
+    };
+    // Same rule as the details dialog: a click next to it closes it only
+    // when the press also started there.
+    const overlay = root.querySelector(".overlay");
+    let downOutside = false;
+    overlay.addEventListener("pointerdown", (ev) => { downOutside = ev.target === overlay; });
+    overlay.addEventListener("click", (ev) => {
+      if (downOutside && ev.target === overlay) close();
+      downOutside = false;
+    });
+    root.querySelector(".dlg-close").addEventListener("click", close);
+    // One listener on the list: its rows are rewritten when the data changes.
+    root.querySelector(".xlist").addEventListener("click", (ev) => {
+      const id = Number(ev.target.closest("[data-spool]")?.dataset.spool);
+      const spool = (this._lastState?.attributes?.spools || []).find((s) => s.spool_id === id);
+      if (!spool) return;
+      const edit = !!ev.target.closest(".edit");
+      if (!edit && !this._config.show_details) return;
+      close();
+      if (edit) this._openDialog(t, spool);
+      else this._openDetails(t, spool);
+    });
+  }
+
+  // Writes a stack's current values into the open stack dialog.
+  _fillStack(stack) {
+    const v = this._stackView;
+    if (!v) return;
+    const { root, t } = v;
+    const custom = (stack.display_name || "").trim();
+    const colorLabel = stack.color_name || normHex(stack.color).slice(0, 7);
+    // Emptiest first, like the inline expansion.
+    const members = (stack._spools || [stack]).slice()
+      .sort((a, b) => (a.remaining_g ?? 0) - (b.remaining_g ?? 0));
+    root.querySelector(".xtitle").textContent = custom || `${stack.name || stack.material || "?"} ${colorLabel}`.trim();
+    root.querySelector(".xsub").textContent = [stack.vendor, t.spools(members.length)].filter(Boolean).join(" · ");
+    const { pct, barColor } = this._itemData(stack, t, {});
+    root.querySelector(".xrem").textContent = fmtG(stack.remaining_g);
+    root.querySelector(".xtot").textContent = fmtG(stack.total_g);
+    root.querySelector(".xpct").textContent = `${pct}%`;
+    const bar = root.querySelector(".xbar");
+    bar.style.width = `${pct}%`;
+    bar.style.background = barColor;
+    const html = members.map((s) => this._stackRow(s, t)).join("");
+    // Rows are only rewritten when something changed, so a press on a row is
+    // not lost to a rebuild between press and release.
+    if (v.html !== html) {
+      v.html = html;
+      root.querySelector(".xlist").innerHTML = html;
+    }
+  }
+
+  // One physical spool in the stack dialog. Every row of a stack shares the
+  // name, so the row shows what tells them apart: type, location and note.
+  _stackRow(s, t) {
+    const c = this._config;
+    const { pct, barColor, edit } = this._itemData(s, t, { child: true });
+    const type = s.create_type === "ams" ? t.type_ams : s.create_type === "manual" ? t.type_manual : s.create_type;
+    const where = s.in_printer && s.device_name ? locationLabel(s, t.loc_ext) : t.x_storage;
+    const parts = [type ? `<span class="pill">${esc(type)}</span>` : "", esc(where), esc(s.note || "")]
+      .filter(Boolean);
+    return `
+      <div class="row ${c.show_details ? "tap" : ""}" data-spool="${s.spool_id}">
+        <div class="mid">
+          <div class="rname">${parts.join(" · ")}</div>
+          <div class="barbg"><div class="bar" style="width:${pct}%;background:${barColor}"></div></div>
+        </div>
+        <div class="right">
+          <div class="grams"><b>${fmtG(s.remaining_g)}</b> / ${fmtG(s.total_g)}</div>
+          <div class="pct">${pct}%</div>
+        </div>
+        ${edit}
+      </div>`;
+  }
+
+  // Keeps an open stack dialog current after a sync. A stack that is gone
+  // (used up, deleted, or filtered away) closes it.
+  _refreshStack(spools) {
+    const v = this._stackView;
+    if (!v) return;
+    const stack = spools.find((s) => s._key === v.key);
+    if (!stack) {
+      this._dialogHost?.remove();
+      this._dialogHost = null;
+      this._stackView = null;
+      return;
+    }
+    this._fillStack(stack);
+  }
+
   _openDetails(t, spool) {
     if (this._dialogHost) return;
     const c = this._config;
@@ -1626,7 +1790,8 @@ class BambuFilamentsCard extends HTMLElement {
     // (emptiest first) - each with its own cog icon.
     // In the tile layout the children follow the stack tile in the same grid.
     const item = this._config.layout === "tiles" ? this._tile.bind(this) : this._row.bind(this);
-    const expanded = (s._count || 1) > 1 && this._expandedStacks.has(s._key);
+    const expanded = !this._config.stack_dialog
+      && (s._count || 1) > 1 && this._expandedStacks.has(s._key);
     let html = item(s, t, { expanded });
     if (expanded) {
       html += s._spools
@@ -1693,8 +1858,11 @@ class BambuFilamentsCard extends HTMLElement {
     const edit = c.show_edit && !combined
       ? `<ha-icon class="edit" icon="mdi:cog-outline" data-spool="${s.spool_id}"></ha-icon>`
       : "";
+    // The chevron promises inline expansion - a stack that opens a dialog
+    // only carries its ×n chip.
     const stackChip = combined
-      ? ` <span class="chip">×${s._count}</span><ha-icon class="schev" icon="mdi:chevron-${opts.expanded ? "up" : "down"}"></ha-icon>`
+      ? ` <span class="chip">×${s._count}</span>${c.stack_dialog ? ""
+        : `<ha-icon class="schev" icon="mdi:chevron-${opts.expanded ? "up" : "down"}"></ha-icon>`}`
       : "";
     const attrs = `${combined ? `data-key="${esc(s._key)}"` : ""} data-spool="${combined ? "" : s.spool_id}"`;
     const cls = `item ${opts.child ? "child" : ""} ${opts.expanded ? "open" : ""} ${c.show_details && !combined ? "tap" : ""}`;
@@ -1978,6 +2146,7 @@ class BambuFilamentsCardEditor extends HTMLElement {
             </select></label>
         </div>
         ${check("combine", t.e_combine)}
+        ${check("stack_dialog", t.e_stack_dialog)}
         <div class="sect">${t.e_filters}</div>
         <div class="cols">
           <label>${t.e_max_g}<input type="number" min="0" data-f="max_remaining_g" value="${c.max_remaining_g ?? ""}"/></label>
