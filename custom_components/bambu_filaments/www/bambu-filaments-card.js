@@ -6,7 +6,7 @@
 // Must match "version" in manifest.json (enforced by CI). The backend sends
 // its version in the spools sensor attributes; a mismatch means this browser
 // tab still runs a cached copy of the card from before an update.
-const CARD_VERSION = "2.4.9";
+const CARD_VERSION = "2.5.0";
 
 // HA's frontend service worker matches its cache entries without the query
 // string, so the ?v=<version> bump on the Lovelace resource does not defeat it
@@ -948,10 +948,6 @@ class BambuFilamentsCard extends HTMLElement {
     return null;
   }
 
-  // Read-only details of one spool with a remaining-weight history chart
-  // (HA's own statistics-graph card, so it uses the long-term statistics and
-  // reaches back further than the recorder's purge window). "Edit" hands
-  // over to the edit dialog.
   // stack_dialog: a combined ×n entry opens its physical spools in a dialog
   // instead of expanding in place, where the child tiles push every
   // following tile along. A spool row opens its details dialog, the cog its
@@ -981,6 +977,9 @@ class BambuFilamentsCard extends HTMLElement {
         .xpct { color:var(--secondary-text-color, #9aa1ad); }
         .xlist { border-top:1px solid var(--divider-color, rgba(255,255,255,.12)); }
         .xlist .right { min-width:7.5em; }
+        /* Location and note tell the rows apart: wrap them on narrow screens. */
+        .xlist .rname { white-space:normal; overflow-wrap:anywhere; display:-webkit-box;
+          -webkit-box-orient:vertical; -webkit-line-clamp:3; }
         .dbtns { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
         .dbtns button { padding:8px 14px; border-radius:8px; border:none; cursor:pointer;
           font-size:0.95em; }
@@ -1105,6 +1104,10 @@ class BambuFilamentsCard extends HTMLElement {
     this._fillStack(stack);
   }
 
+  // Read-only details of one spool with a remaining-weight history chart
+  // (HA's own statistics-graph card, so it uses the long-term statistics and
+  // reaches back further than the recorder's purge window). "Edit" hands
+  // over to the edit dialog.
   _openDetails(t, spool) {
     if (this._dialogHost) return;
     const c = this._config;

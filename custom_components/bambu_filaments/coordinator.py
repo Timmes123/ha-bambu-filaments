@@ -783,8 +783,11 @@ class BambuFilamentsCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]
                 spool = candidate
         if spool is None:
             if self._slot_holds_rfid(data, task.get("deviceId"), pos):
-                _LOGGER.debug(
-                    "Usage booking: job %s used an RFID spool in %s - nothing to book",
+                _LOGGER.log(
+                    # Nobody tracks an RFID spool on the external holder, so
+                    # that one is worth a visible line.
+                    logging.INFO if is_external(pos[0]) else logging.DEBUG,
+                    "Usage booking: job %s used an RFID spool in %s - only manual spools are booked",
                     task.get("id"), where,
                 )
             else:
@@ -842,19 +845,22 @@ class BambuFilamentsCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]
     def _slot_holds_rfid(
         self, data: dict[int, dict[str, Any]], dev_id: Any, pos: tuple[int, int]
     ) -> bool:
-        """An RFID spool sits in that slot - the AMS tracks its weight itself."""
-        if is_external(pos[0]):
-            return False  # the external holder has no RFID reader
+        """An RFID spool sits in that slot.
+
+        In an AMS the printer side tracks its weight. The external holder has
+        no RFID reader: there only the library knows, by slotId alone.
+        """
+        external = is_external(pos[0])
         for spool in data.values():
             if (
                 spool.get("RFID")
                 and spool.get("inPrinter")
                 and spool.get("devId") == dev_id
-                and str(spool.get("amsId")) == str(pos[0])
+                and (external or str(spool.get("amsId")) == str(pos[0]))
                 and str(spool.get("slotId")) == str(pos[1])
             ):
                 return True
-        if not bambulab_available(self.hass):
+        if external or not bambulab_available(self.hass):
             return False
         return any(
             tray.printer_serial == dev_id and tray.ams_id == pos[0] and str(tray.slot_id) == str(pos[1])
